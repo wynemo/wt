@@ -21,6 +21,20 @@ func main() {
 	}
 	gitRoot := filepath.Clean(string(out[:len(out)-1]))
 
+	// Check if already inside a worktree
+	gitDirOut, err := exec.Command("git", "rev-parse", "--git-dir").Output()
+	if err == nil {
+		gitDir := filepath.Clean(string(gitDirOut[:len(gitDirOut)-1]))
+		if strings.Contains(gitDir, "worktrees") {
+			// Already in a worktree — just copy .worktreeinclude and exit
+			includeFile := filepath.Join(gitRoot, ".worktreeinclude")
+			if err := copyIncluded(gitRoot, gitRoot, includeFile); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+			}
+			return
+		}
+	}
+
 	// Generate short hash from timestamp
 	ts := fmt.Sprintf("%d", time.Now().UnixNano())
 	hash := fmt.Sprintf("%x", md5.Sum([]byte(ts)))[:8]
