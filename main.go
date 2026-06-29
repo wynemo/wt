@@ -13,6 +13,27 @@ import (
 )
 
 func main() {
+	// Handle --help flag
+	for _, arg := range os.Args[1:] {
+		if arg == "--help" || arg == "-h" {
+			fmt.Println(`wt — create a temporary git worktree and spawn a shell in it
+
+Usage:
+  wt [--help|-h]
+
+The tool:
+  1. Creates a new git worktree on a branch named worktree/<hash>
+  2. Copies files/directories listed in .worktreeinclude from the root
+     of the main repo into the worktree
+  3. Spawns $SHELL inside the worktree
+  4. On shell exit, removes the worktree
+
+If already inside a worktree, it copies .worktreeinclude entries
+to the current worktree root and exits immediately.`)
+			return
+		}
+	}
+
 	// Find git root
 	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
