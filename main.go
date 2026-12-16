@@ -47,9 +47,16 @@ to the current worktree root and exits immediately.`)
 	if err == nil {
 		gitDir := filepath.Clean(string(gitDirOut[:len(gitDirOut)-1]))
 		if strings.Contains(gitDir, "worktrees") {
-			// Already in a worktree — just copy .worktreeinclude and exit
-			includeFile := filepath.Join(gitRoot, ".worktreeinclude")
-			if err := copyIncluded(gitRoot, gitRoot, includeFile); err != nil {
+			// Already in a worktree — refresh .worktreeinclude entries from the
+			// main repo root and exit. Never copy a path onto itself: that
+			// truncates the destination before the source can be read.
+			mainRoot, err := mainRepoRoot(gitDir)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+				return
+			}
+			includeFile := filepath.Join(mainRoot, ".worktreeinclude")
+			if err := copyIncluded(mainRoot, gitRoot, includeFile); err != nil {
 				fmt.Fprintf(os.Stderr, "warning: %v\n", err)
 			}
 			return
@@ -107,6 +114,29 @@ to the current worktree root and exits immediately.`)
 	fmt.Println("done.")
 }
 
+// mainRepoRoot returns the root of the main repository given the worktree's
+// git dir, which lives at <main>/.git/worktrees/<name>.
+func mainRepoRoot(gitDir string) (string, error) {
+	if !filepath.IsAbs(gitDir) {
+		abs, err := filepath.Abs(gitDir)
+		if err != nil {
+			return "", err
+		}
+		gitDir = abs
+	}
+	// gitDir == <main>/.git/worktrees/<name>
+	commonGitDir := filepath.Dir(filepath.Dir(gitDir))
+	out, err := exec.Command("git", "-C", commonGitDir, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return filepath.Dir(commonGitDir), nil
+	}
+	root := string(out)
+	if len(root) > 0 && (root[len(root)-1] == '\n' || root[len(root)-1] == '\r') {
+		root = root[:len(root)-1]
+	}
+	return filepath.Clean(root), nil
+}
+
 func copyIncluded(srcRoot, dstRoot, includeFile string) error {
 	f, err := os.Open(includeFile)
 	if os.IsNotExist(err) {
@@ -125,6 +155,9 @@ func copyIncluded(srcRoot, dstRoot, includeFile string) error {
 		}
 		src := filepath.Join(srcRoot, filepath.FromSlash(line))
 		dst := filepath.Join(dstRoot, filepath.FromSlash(line))
+		if samePath(src, dst) {
+			continue
+		}
 		if err := copyPath(src, dst); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: copy %s: %v\n", line, err)
 		} else {
@@ -132,6 +165,20 @@ func copyIncluded(srcRoot, dstRoot, includeFile string) error {
 		}
 	}
 	return scanner.Err()
+}
+
+// samePath reports whether two paths refer to the same location. Copying a
+// file onto itself truncates it (os.O_TRUNC) before the source is read.
+func samePath(a, b string) bool {
+	absA, err := filepath.Abs(a)
+	if err != nil {
+		return false
+	}
+	absB, err := filepath.Abs(b)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(filepath.Clean(absA), filepath.Clean(absB))
 }
 
 // copyPath copies src to dst, preserving symlinks and recursing into directories.
